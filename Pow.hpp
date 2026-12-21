@@ -4,17 +4,35 @@
 #include <ctime>
 #include <string>
 #include <fstream>
+#include <cstdio>
 
 namespace botan{
+std::string sha256(std::string str){
+	std::string cmd="echo \""+str+"\" | openssl dgst -sha256";
+    FILE * f=popen(cmd.c_str(),"r");
+	char buffer[100];
+	fgets(buffer,sizeof(buffer),f);
+	pclose(f);
+	return std::string(buffer+17,64);
+}
+std::string sha32(std::string str){
+	std::string cmd="echo \""+str+"\" | openssl dgst -sha256";
+	FILE * f=popen(cmd.c_str(),"r");
+	char buffer[100];
+	fgets(buffer,sizeof(buffer),f);
+	pclose(f);
+	return std::string(buffer+17,64).substr(0,8);
+}
 class Header{
 public:
 	unsigned char version[4]={0};
-	unsigned char prev_hash[32]="00000000000000000000000000000000";
+	unsigned char prev_hash[32]={'0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0','0'};
 	unsigned char merkle_root[32];
 	unsigned char timestamp[4];
 	unsigned char target[4]={0xff,0xff,0xdf,0x00};  //traget,nonce는 리틀엔디언 방식
+	unsigned int target_i=0x00dfffff;
 	unsigned char nonce[4]={0};
-	unsinged char header_b[80];
+	unsigned char header_b[80];
 	void init(){
 		for(int i=0;i<80;i++){
 			if(i<=3)
@@ -31,21 +49,30 @@ public:
 				header_b[i]=nonce[i-76];
 		}
 	}
+	void init_timestamp(int a){
+		for(int i=0;i<4;i++){
+			int tmp=a<<8*(3-i);
+			timestamp[i]=tmp>>24;
+		}
+	}
 };
 void operator|(Header& other, int idx) {
     other.nonce[idx] += 1;
 }
-}
-void solve(Header& other){
-	std::ostream out("./node1/Header.bin",std::ios::binary);
+std::string solve(Header& other){
+	std::string hash;
+	std::ofstream out("Header.bin",std::ios::binary);
 	int i=0;
 	int j=0;//처음에는 nonce올리지 않기위함
-	for(char c:other.nonce){
-		i=0;
-		if(j==0)
+	while(1){
+	i=0;
+	for(unsigned char c:other.nonce){
+		if(j==0){
 			j++;
 			break;
-		if(c=0xff){
+		}
+		if(c==0xff){
+			other.nonce[i]=0;
 			i++;
 			continue;
 		}
@@ -55,30 +82,33 @@ void solve(Header& other){
 		}
 		
 	}
+	other.init();
 	out.seekp(0, std::ios::beg);
 	out.write(reinterpret_cast<const char*>(other.header_b),sizeof(other.header_b));
+	out.flush();
     FILE * f=popen("openssl dgst -sha256 Header.bin","r");
 	char buffer[100];
 	fgets(buffer,sizeof(buffer),f);
 	pclose(f);
-	return std::string(buffer+17,64);
+	hash=std::string(buffer+21,64);
+	hash=sha256(hash);
+	std::string tmp=hash.substr(0,8);
+	unsigned long tmp2=std::stoul(tmp,nullptr,16);
+	if(other.target_i>=tmp2){
+		return hash;
+	}
+	else{
+		if(other.nonce[3]==0xff){ //다 돌아도 몾찾은 경우 
+			other.nonce[0]=0;
+			other.nonce[1]=0;
+			other.nonce[2]=0;
+			other.nonce[3]=0;
+			other.init_timestamp(std::time(nullptr));
+			j=0;
+		}
+	}
+	}
 }
-std::string sha256(std::string str){
-	std::string cmd="echo \""+str+"\" | openssl dgst -sha256";
-    FILE * f=popen(cmd.c_str(),"r");
-	char buffer[100];
-	fgets(buffer,sizeof(buffer),f);
-	pclose(f);
-	return std::string(buffer+17,64);
-}
-std::string sha32(std::string str){
-	std::string cmd="echo \""+str+"\" | openssl dgst -sha256";
-		FILE * f=popen(cmd.c_str(),"r");
-		char buffer[100];
-		fgets(buffer,sizeof(buffer),f);
-		pclose(f);
-		return std::string(buffer+17,64).substr(0,8);
-
 std::string merkle_tree(std::string dt_,int num){
     strt.dt=dt_;
     std::vector <std::string> TX;
